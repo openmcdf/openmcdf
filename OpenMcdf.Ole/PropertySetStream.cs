@@ -74,12 +74,15 @@ internal sealed class PropertySetStream
 
         PropertySet0.LoadContext((int)Offset0, br);  // Read CodePage, Locale
 
+        // Values in a valid stream do not overlap, so together they can't be larger than the stream
+        long remainingLength = br.BaseStream.Length;
+
         // Read properties (P0)
         for (int i = 0; i < propertyCount; i++)
         {
             PropertyIdentifierAndOffset propertyIdentifierAndOffset = PropertySet0.PropertyIdentifierAndOffsets[i];
             br.BaseStream.Seek(Offset0 + propertyIdentifierAndOffset.Offset, SeekOrigin.Begin);
-            IProperty property = ReadProperty(propertyIdentifierAndOffset.PropertyIdentifier, PropertySet0.PropertyContext.CodePage, br, factory);
+            IProperty property = ReadProperty(propertyIdentifierAndOffset.PropertyIdentifier, PropertySet0.PropertyContext.CodePage, br, factory, ref remainingLength);
             PropertySet0.Properties.Add(property);
         }
 
@@ -109,7 +112,7 @@ internal sealed class PropertySetStream
             {
                 PropertyIdentifierAndOffset idAndOffset = PropertySet1.PropertyIdentifierAndOffsets[i];
                 br.BaseStream.Seek(Offset1 + idAndOffset.Offset, SeekOrigin.Begin);
-                IProperty property = ReadProperty(idAndOffset.PropertyIdentifier, PropertySet1.PropertyContext.CodePage, br, DefaultPropertyFactory.Default);
+                IProperty property = ReadProperty(idAndOffset.PropertyIdentifier, PropertySet1.PropertyContext.CodePage, br, DefaultPropertyFactory.Default, ref remainingLength);
                 PropertySet1.Properties.Add(property);
             }
         }
@@ -216,6 +219,18 @@ internal sealed class PropertySetStream
                 bw.Write((int)(oc1.PropertyOffsets[i] - oc1.OffsetPS));
             }
         }
+    }
+
+    private static IProperty ReadProperty(uint propertyIdentifier, int codePage, BinaryReader br, PropertyFactory factory, ref long remainingLength)
+    {
+        long startPosition = br.BaseStream.Position;
+        IProperty property = ReadProperty(propertyIdentifier, codePage, br, factory);
+
+        remainingLength -= br.BaseStream.Position - startPosition;
+        if (remainingLength < 0)
+            throw new FileFormatException("The property values are larger than the property set stream.");
+
+        return property;
     }
 
     private static IProperty ReadProperty(uint propertyIdentifier, int codePage, BinaryReader br, PropertyFactory factory)
