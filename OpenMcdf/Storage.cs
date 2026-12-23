@@ -369,6 +369,10 @@ public class Storage : ContextBase
         if (destination.ContextSite == ContextSite)
             visited.Add(destination.directoryEntryId);
 
+        // Streams do not share sectors, so together they cannot be longer than the file. In a corrupt file many entries
+        // can refer to the same sectors, which would otherwise be copied once for each entry.
+        long remainingLength = Context.Length;
+
         Stack<(Storage Source, Storage Destination)> storages = new();
         storages.Push((this, destination));
         while (storages.Count > 0)
@@ -385,6 +389,8 @@ public class Storage : ContextBase
                 }
                 else if (entry.Type is StorageType.Stream)
                 {
+                    ThrowHelper.ThrowIfStreamsExceedFileLength(entry.StreamLength > remainingLength, entry);
+                    remainingLength -= entry.StreamLength;
                     using CfbStream stream = new(ContextSite, entry, source);
                     using CfbStream destinationStream = target.CreateStream(entry.NameString);
                     stream.CopyTo(destinationStream);

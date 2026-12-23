@@ -101,6 +101,12 @@ internal static class ThrowHelper
             throw new FileFormatException($"Storage {entry} appears more than once in the directory tree.");
     }
 
+    public static void ThrowIfStreamsExceedFileLength(bool condition, DirectoryEntry entry)
+    {
+        if (condition)
+            throw new FileFormatException($"The total length of the streams up to {entry} exceeds the length of the file.");
+    }
+
     public static void ThrowIfInvalidColor(DirectoryEntry entry, DirectoryEntry sibling)
     {
         // TODO: Optional strict validation: Files written by LibreOffice have red-black violations.

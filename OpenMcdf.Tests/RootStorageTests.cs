@@ -1169,6 +1169,85 @@ public sealed class RootStorageTests
         Assert.ThrowsExactly<FileFormatException>(() => b.OpenStorage("A"));
     }
 
+    static MemoryStream CreateStreams(Version version, int streamLength, bool shareSectors)
+    {
+        MemoryStream stream = new();
+        using (var rootStorage = RootStorage.Create(stream, version, StorageModeFlags.LeaveOpen))
+        {
+            byte[] buffer = TestData.CreateByteArray(streamLength);
+            for (int i = 0; i < 10; i++)
+            {
+                using CfbStream cfbStream = rootStorage.CreateStream($"Test{i}");
+                if (i == 0 || !shareSectors)
+                    cfbStream.Write(buffer, 0, buffer.Length);
+            }
+
+            if (shareSectors)
+            {
+                // Point every entry at the sectors of the first stream
+                DirectoryEntries directories = rootStorage.Context.DirectoryEntries;
+                var entries = rootStorage.EnumerateDirectoryEntries().ToList();
+                DirectoryEntry first = entries.Single(e => e.NameString == "Test0");
+                foreach (DirectoryEntry entry in entries)
+                {
+                    entry.StartSectorId = first.StartSectorId;
+                    entry.StreamLength = first.StreamLength;
+                    directories.Write(entry);
+                }
+            }
+        }
+
+        stream.Position = 0;
+        return stream;
+    }
+
+    [TestMethod]
+    [DataRow(Version.V3)]
+    [DataRow(Version.V4)]
+    public void SharedStreamSectorsThrowFileFormatExceptionOnCopyTo(Version version)
+    {
+        using MemoryStream stream = CreateStreams(version, 100_000, true);
+        using var root = RootStorage.Open(stream);
+        using var destination = RootStorage.CreateInMemory(version);
+        Assert.ThrowsExactly<FileFormatException>(() => root.CopyTo(destination));
+    }
+
+    [TestMethod]
+    [DataRow(Version.V3)]
+    [DataRow(Version.V4)]
+    public void SharedStreamSectorsThrowFileFormatExceptionOnConsolidate(Version version)
+    {
+        using MemoryStream stream = CreateStreams(version, 100_000, true);
+        byte[] original = stream.ToArray();
+        using (var root = RootStorage.Open(stream, StorageModeFlags.LeaveOpen))
+            Assert.ThrowsExactly<FileFormatException>(() => root.Flush(true));
+        CollectionAssert.AreEqual(original, stream.ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(Version.V3, 0)]
+    [DataRow(Version.V3, 1)]
+    [DataRow(Version.V3, 64)]
+    [DataRow(Version.V3, 4095)]
+    [DataRow(Version.V3, 4096)]
+    [DataRow(Version.V3, 100_000)]
+    [DataRow(Version.V4, 0)]
+    [DataRow(Version.V4, 1)]
+    [DataRow(Version.V4, 64)]
+    [DataRow(Version.V4, 4095)]
+    [DataRow(Version.V4, 4096)]
+    [DataRow(Version.V4, 100_000)]
+    public void CopyToCopiesAllStreams(Version version, int streamLength)
+    {
+        using MemoryStream stream = CreateStreams(version, streamLength, false);
+        using var root = RootStorage.Open(stream, StorageModeFlags.StrictValidation);
+        using var destination = RootStorage.CreateInMemory(version);
+        root.CopyTo(destination);
+
+        Assert.HasCount(10, destination.EnumerateEntries());
+        Assert.IsTrue(destination.EnumerateEntries().All(e => e.Length == streamLength));
+    }
+
     const int StorageChainDepth = 1000;
 
     static string StorageChainName(int value) => $"S{value:D4}";
