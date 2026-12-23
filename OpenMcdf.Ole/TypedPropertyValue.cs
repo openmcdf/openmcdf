@@ -62,6 +62,11 @@ internal abstract class TypedPropertyValue<T> : ITypedPropertyValue
 
             case PropertyDimensions.IsVector:
                 {
+                    // These elements have no data, so the end of the stream would not limit the number of items.
+                    // MS-OLEPS does not define vectors of these types.
+                    if ((VTPropertyType)((ushort)vtType & 0x00FF) is VTPropertyType.VT_EMPTY or VTPropertyType.VT_NULL)
+                        throw new FileFormatException($"Invalid vector element type in property type 0x{(ushort)vtType:X4}.");
+
                     uint nItems = br.ReadUInt32();
 
                     List<T> res = new();

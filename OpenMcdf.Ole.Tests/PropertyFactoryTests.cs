@@ -70,4 +70,19 @@ public class PropertyFactoryTests
             Assert.AreEqual(value, property2.Value);
         }
     }
+
+    // The elements have no data, so only the declared count would limit the memory that is used.
+    [TestMethod]
+    [DataRow(VTPropertyType.VT_EMPTY)]
+    [DataRow(VTPropertyType.VT_NULL)]
+    public void ShouldThrowForVectorsWithoutElementData(VTPropertyType elementType)
+    {
+        VTPropertyType vectorType = elementType | VTPropertyType.VT_VECTOR_HEADER;
+        ITypedPropertyValue property = DefaultPropertyFactory.Default.CreateProperty(vectorType, CodePage, PropertyIdentifier);
+
+        using var ms = new MemoryStream(BitConverter.GetBytes(1_000_000U));
+        using var br = new BinaryReader(ms, Encoding.UTF8, true);
+
+        Assert.ThrowsExactly<FileFormatException>(() => property.Read(br));
+    }
 }
