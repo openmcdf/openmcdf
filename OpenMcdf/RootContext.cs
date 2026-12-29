@@ -248,6 +248,14 @@ internal sealed class RootContext : ContextBase, IDisposable
         writer.BaseStream.Flush();
     }
 
+    public Sector AllocateEndSector()
+    {
+        uint sectorId = SectorCount;
+        if (Version is Version.V4 && sectorId == RangeLockSectorId)
+            sectorId++;
+        return new(sectorId, SectorSize);
+    }
+
     public void ExtendStreamLength(long length)
     {
         if (Length >= length)
