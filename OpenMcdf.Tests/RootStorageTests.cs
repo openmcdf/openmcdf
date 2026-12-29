@@ -1083,6 +1083,54 @@ public sealed class RootStorageTests
         Assert.IsTrue(rootStorage.Validate());
     }
 
+    static RootStorage CreateV4StorageAtRangeLockBoundary(Stream baseStream)
+    {
+        RootStorage rootStorage = RootStorage.Create(baseStream, Version.V4, StorageModeFlags.LeaveOpen);
+        using FatSectorEnumerator fatSectorEnumerator = new(rootStorage.ContextSite);
+
+        // Allocate enough FAT sectors to cover RangeLockSectorId (524286) and RangeLockSectorId + 1 (524287)
+        uint requiredFatSectors = (RootContext.RangeLockSectorId / (uint)rootStorage.Context.FatEntriesPerSector) + 1;
+        while (rootStorage.Context.Header.FatSectorCount < requiredFatSectors)
+            fatSectorEnumerator.Add();
+
+        long boundaryLength = (long)(RootContext.RangeLockSectorId + 1) * rootStorage.Context.SectorSize;
+        baseStream.SetLength(boundaryLength);
+        rootStorage.Context.ExtendStreamLength(boundaryLength);
+        Assert.AreEqual(RootContext.RangeLockSectorId, rootStorage.Context.SectorCount);
+        return rootStorage;
+    }
+
+    [TestMethod]
+    public void FatSectorEnumeratorAddSkipsRangeLockSector()
+    {
+        using SparseMemoryStream baseStream = new();
+        using RootStorage rootStorage = CreateV4StorageAtRangeLockBoundary(baseStream);
+
+        using FatSectorEnumerator fatSectorEnumerator = new(rootStorage.ContextSite);
+        uint allocatedSectorId = fatSectorEnumerator.Add();
+
+        Assert.AreEqual(RootContext.RangeLockSectorId + 1, allocatedSectorId);
+        Assert.AreEqual(SectorType.Fat, rootStorage.Context.Fat[allocatedSectorId]);
+        Assert.AreEqual(SectorType.EndOfChain, rootStorage.Context.Fat[RootContext.RangeLockSectorId]);
+        Assert.IsTrue(rootStorage.Validate());
+    }
+
+    [TestMethod]
+    public void DifatSectorEnumeratorAddSkipsRangeLockSector()
+    {
+        using SparseMemoryStream baseStream = new();
+        using RootStorage rootStorage = CreateV4StorageAtRangeLockBoundary(baseStream);
+
+        using DifatSectorEnumerator difatSectorEnumerator = new(rootStorage.ContextSite);
+        difatSectorEnumerator.Add();
+
+        uint allocatedSectorId = difatSectorEnumerator.Current.Id;
+        Assert.AreEqual(RootContext.RangeLockSectorId + 1, allocatedSectorId);
+        Assert.AreEqual(SectorType.Difat, rootStorage.Context.Fat[allocatedSectorId]);
+        Assert.AreEqual(SectorType.EndOfChain, rootStorage.Context.Fat[RootContext.RangeLockSectorId]);
+        Assert.IsTrue(rootStorage.Validate());
+    }
+
     [TestMethod]
     public void DirectoryTreeCycleThrowsFileFormatExceptionOnOpen()
     {
@@ -1501,5 +1549,93 @@ public sealed class RootStorageTests
             => this.length = length;
 
         public override long Length => length;
+    }
+
+    sealed class SparseMemoryStream : Stream
+    {
+        const int PageSize = 4096;
+        readonly Dictionary<long, byte[]> pages = [];
+        long length;
+        long position;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => true;
+
+        public override bool CanWrite => true;
+
+        public override long Length => length;
+
+        public override long Position
+        {
+            get => position;
+            set => position = value;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (position >= length)
+                return 0;
+
+            int toRead = (int)Math.Min(count, length - position);
+            int totalRead = 0;
+            while (totalRead < toRead)
+            {
+                long pageIndex = position / PageSize;
+                int pageOffset = (int)(position % PageSize);
+                int chunk = Math.Min(toRead - totalRead, PageSize - pageOffset);
+                if (pages.TryGetValue(pageIndex, out byte[]? page))
+                    Buffer.BlockCopy(page, pageOffset, buffer, offset + totalRead, chunk);
+                else
+                    Array.Clear(buffer, offset + totalRead, chunk);
+
+                position += chunk;
+                totalRead += chunk;
+            }
+
+            return totalRead;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            position = origin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => position + offset,
+                SeekOrigin.End => length + offset,
+                _ => throw new ArgumentException("Invalid seek origin.", nameof(origin)),
+            };
+
+            return position;
+        }
+
+        public override void SetLength(long value) => length = value;
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            int totalWritten = 0;
+            while (totalWritten < count)
+            {
+                long pageIndex = position / PageSize;
+                int pageOffset = (int)(position % PageSize);
+                int chunk = Math.Min(count - totalWritten, PageSize - pageOffset);
+                if (!pages.TryGetValue(pageIndex, out byte[]? page))
+                {
+                    page = new byte[PageSize];
+                    pages[pageIndex] = page;
+                }
+
+                Buffer.BlockCopy(buffer, offset + totalWritten, page, pageOffset, chunk);
+                position += chunk;
+                totalWritten += chunk;
+            }
+
+            if (position > length)
+                length = position;
+        }
     }
 }
