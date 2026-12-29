@@ -268,7 +268,7 @@ internal sealed class RootContext : ContextBase, IDisposable
         Length = length;
     }
 
-    void TrimBaseStream()
+    long PrepareTrim()
     {
         Sector lastUsedSector = Fat.GetLastUsedSector();
         if (lastUsedSector.Id > SectorType.Maximum)
@@ -282,7 +282,12 @@ internal sealed class RootContext : ContextBase, IDisposable
                 Fat.Flush();
         }
 
-        Length = lastUsedSector.EndPosition;
+        return lastUsedSector.EndPosition;
+    }
+
+    void TrimBaseStream()
+    {
+        Length = PrepareTrim();
         if (BaseStream.Length != Length)
             BaseStream.SetLength(Length);
     }
@@ -301,9 +306,16 @@ internal sealed class RootContext : ContextBase, IDisposable
         ThrowIfNotTransacted();
 
         Header.TransactionSignatureNumber = unchecked(Header.TransactionSignatureNumber + 1);
-        Flush();
+        miniStream?.Flush();
+        miniFat?.Flush();
+        Fat.Flush();
+        long targetLength = PrepareTrim();
+        if (!Header.Equals(lastFlushedHeader))
+            WriteHeader();
+        writer.BaseStream.Flush();
 
-        transactedStream.Commit();
+        transactedStream.Commit(targetLength);
+        Length = targetLength;
     }
 
     public void Revert()
