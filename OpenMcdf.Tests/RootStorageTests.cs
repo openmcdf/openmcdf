@@ -1070,6 +1070,13 @@ public sealed class RootStorageTests
 
         Assert.IsTrue(rootStorage.Validate());
 
+        DirectoryEntry entry = rootStorage.EnumerateDirectoryEntries().Single(e => e.NameString == "Test");
+        using (FatChainEnumerator chain = new(rootStorage.ContextSite, entry.StartSectorId))
+        {
+            while (chain.MoveNext())
+                Assert.AreNotEqual(RootContext.RangeLockSectorId, chain.Current);
+        }
+
         rootStorage.Delete("Test");
         rootStorage.Flush();
 

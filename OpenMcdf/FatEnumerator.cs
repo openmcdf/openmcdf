@@ -75,8 +75,11 @@ internal sealed class FatEnumerator : ContextBase, IEnumerator<FatEntry>
     {
         while (MoveNext())
         {
-            if (value is SectorType.Free)
+            if (value is SectorType.Free
+                && (Context.Version is not Version.V4 || index is not RootContext.RangeLockSectorId))
+            {
                 return true;
+            }
         }
 
         return false;
