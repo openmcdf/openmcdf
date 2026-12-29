@@ -531,4 +531,66 @@ public class OlePropertiesExtensionsTests
         FileFormatException ex = Assert.Throws<FileFormatException>(() => new OlePropertiesContainer(stream));
         Assert.AreEqual("Required CodePage property not present.", ex.Message);
     }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void NestedVariantPropertiesThrowFileFormatException(bool vectorForm)
+    {
+        using var cf = RootStorage.CreateInMemory();
+        using (CfbStream stream = cf.CreateStream(PropertySetNames.SummaryInformation))
+        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            const uint PropertySetOffset = 48;
+            const uint PropertyCount = 2;
+            const uint CodePageOffset = 8 + (PropertyCount * 8);
+            const uint NestedPropertyOffset = CodePageOffset + 8;
+
+            // PropertySetStream header (48 bytes)
+            writer.Write((ushort)0xFFFE); // ByteOrder
+            writer.Write((ushort)0); // Version
+            writer.Write(0x00020006u); // SystemIdentifier
+            writer.Write(Guid.Empty.ToByteArray()); // CLSID
+            writer.Write(1u); // NumPropertySets
+            writer.Write(FormatIdentifiers.SummaryInformation.ToByteArray()); // FMTID0
+            writer.Write(PropertySetOffset); // Offset0
+
+            // PropertySet header
+            writer.Write(0u); // Size (placeholder)
+            writer.Write(PropertyCount);
+
+            // PropertyIdentifierAndOffset entries
+            writer.Write(SpecialPropertyIdentifiers.CodePage);
+            writer.Write(CodePageOffset);
+            writer.Write(2u); // PIDSI_TITLE
+            writer.Write(NestedPropertyOffset);
+
+            // CodePage property (VT_I2 = 1252)
+            writer.Write((ushort)VTPropertyType.VT_I2);
+            writer.Write((ushort)0);
+            writer.Write((short)1252);
+            writer.Write((short)0);
+
+            // Deeply nested variant property (GHSA-c8mq-2jfp-8872 PoC)
+            const int Depth = 20000;
+            for (int i = 0; i < Depth; i++)
+            {
+                if (vectorForm)
+                {
+                    writer.Write((uint)(VTPropertyType.VT_VECTOR_HEADER | VTPropertyType.VT_VARIANT_VECTOR));
+                    writer.Write(1u); // vector element count
+                }
+                else
+                {
+                    writer.Write((uint)VTPropertyType.VT_VARIANT_VECTOR);
+                }
+            }
+
+            writer.Write((uint)VTPropertyType.VT_I4);
+            writer.Write(42);
+        }
+
+        using CfbStream readStream = cf.OpenStream(PropertySetNames.SummaryInformation);
+        Assert.ThrowsExactly<FileFormatException>(() => new OlePropertiesContainer(readStream));
+    }
 }

@@ -4,6 +4,8 @@ namespace OpenMcdf.Ole;
 
 internal abstract class PropertyFactory
 {
+    private const VTPropertyType VariantVectorType = VTPropertyType.VT_VECTOR_HEADER | VTPropertyType.VT_VARIANT_VECTOR;
+
     static PropertyFactory()
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -46,10 +48,39 @@ internal abstract class PropertyFactory
 
     public ITypedPropertyValue ReadProperty(BinaryReader br, VTPropertyType vType, int codePage, uint propertyIdentifier, bool isVariant = false)
     {
+        if ((VTPropertyType)((ushort)vType & 0x00FF) == VTPropertyType.VT_VARIANT_VECTOR
+            && vType is not VariantVectorType and not VTPropertyType.VT_VARIANT_ARRAY)
+        {
+            throw new FileFormatException($"Invalid variant property type 0x{(ushort)vType:X4}.");
+        }
+
         ITypedPropertyValue propertyValue = CreateProperty(vType, codePage, propertyIdentifier, isVariant);
         propertyValue.Read(br);
         return propertyValue;
     }
+
+    // Supported scalar types allowed in VT_VECTOR | VT_VARIANT per MS-OLEPS 2.14.1.
+    // VT_ERROR (0x000A) is listed in MS-OLEPS 2.14.1 but is not currently implemented.
+    private static bool IsAllowedVariantVectorScalar(VTPropertyType vType) => vType is
+        VTPropertyType.VT_I2 or
+        VTPropertyType.VT_I4 or
+        VTPropertyType.VT_R4 or
+        VTPropertyType.VT_R8 or
+        VTPropertyType.VT_CY or
+        VTPropertyType.VT_DATE or
+        VTPropertyType.VT_BSTR or
+        VTPropertyType.VT_BOOL or
+        VTPropertyType.VT_I1 or
+        VTPropertyType.VT_UI1 or
+        VTPropertyType.VT_UI2 or
+        VTPropertyType.VT_UI4 or
+        VTPropertyType.VT_I8 or
+        VTPropertyType.VT_UI8 or
+        VTPropertyType.VT_LPSTR or
+        VTPropertyType.VT_LPWSTR or
+        VTPropertyType.VT_FILETIME or
+        VTPropertyType.VT_CF or
+        VTPropertyType.VT_CLSID;
 
     protected virtual ITypedPropertyValue CreateLpstrProperty(VTPropertyType vType, int codePage, uint propertyIdentifier, bool isVariant) => new VT_LPSTR_Property(vType, codePage, isVariant);
 
@@ -619,6 +650,9 @@ internal abstract class PropertyFactory
         {
             var vType = (VTPropertyType)br.ReadUInt16();
             br.ReadUInt16(); // Ushort Padding
+
+            if (!IsAllowedVariantVectorScalar(vType))
+                throw new FileFormatException($"Property type 0x{(ushort)vType:X4} is not allowed in a variant vector.");
 
             return factory.ReadProperty(br, vType, codePage, propertyIdentifier, true);
         }
